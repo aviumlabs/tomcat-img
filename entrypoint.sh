@@ -62,7 +62,9 @@ def configure_tomcat(tomcat_config: dict, keystore_config: dict):
     country = keystore_config['country']
     validity = keystore_config['validity']
     server_name = os.environ['HOSTNAME']
-    fqdn = socket.getfqdn()
+    # Use the requested Host/FQDN if provided (e.g. the Kubernetes Service FQDN),
+    # otherwise fall back to the container's fully-qualified DNS name.
+    fqdn = os.environ.get('HOSTNAME_FQDN', socket.getfqdn())
     d_name = f"CN={fqdn},L={locality},O={org},C={country}"
     keystore_path = os.path.join(os.environ['CATALINA_BASE'], 'conf', keystore_config['keystore'])
     if not os.path.isfile(keystore_path):
@@ -113,28 +115,31 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
     # Add SSL Connector
     tls_port = os.environ['TC_SECURE_PORT']
     match_line = r'<Service name="Catalina">'
-    connector = f"\n\n    <Connector port=\"{tls_port}\" maxThreads=\"200\" scheme=\"https\" \
-    \n\t       secure=\"true\" SSLEnabled=\"true\" \
-    \n\t       keystoreFile=\"{keystore_path}\" \
-    \n\t       keystorePass=\"{keystore_pass}\" \
-    \n\t       keyAlias=\"{fqdn}\" \
-    \n\t       sslEnabledProtocols=\"TLSv1.3\" \
-    \n\t       clientAuth=\"false\" sslProtocol=\"TLS\" \
-    \n\t       URIEncoding=\"UTF-8\" \
-    \n\t       /> \
-    \n"
+    connector = f"\n\n    <Connector port=\"{tls_port}\" maxThreads=\"200\" scheme=\"https\" secure=\"true\" SSLEnabled=\"true\" keystoreFile=\"{keystore_path}\" keystorePass=\"{keystore_pass}\" keyAlias=\"{fqdn}\" sslEnabledProtocols=\"TLSv1.3\" clientAuth=\"false\" sslProtocol=\"TLS\" URIEncoding=\"UTF-8\" />"
 
     server_xml = re.sub(match_line, match_line + connector, server_xml)
 
-    # Add URIEncoding to the HTTP Connector
-    match_term = r'<Connector port="8080" protocol="HTTP/1.1"(.*?)maxParameterCount="1000"'
-    append_term = r'\n\t           URIEncoding="UTF-8"'
+    # Read and validate the non-secure (HTTP) port
+    try:
+        non_secure_port = int(os.environ['TC_NON_SECURE_PORT'])
+        if not (1 <= non_secure_port <= 65535):
+            raise ValueError
+    except (KeyError, ValueError):
+        print(f"Error: TC_NON_SECURE_PORT must be an integer between 1 and 65535.")
+        sys.exit(1)
 
-    # Preview the match
-    match = re.search(match_term, server_xml, re.DOTALL)
-    #print(match.group(0))
+    # Replace the HTTP connector's port with the configured non-secure port
+    # and add UTF-8 URIEncoding. The connector is matched by its protocol
+    # (not its port) so the replacement works regardless of the starting port.
+    match_term = r'<Connector[^>]*protocol="HTTP/1.1"(.*?)maxParameterCount="1000"'
+    append_term = "\n\t           URIEncoding=\"UTF-8\""
 
-    server_xml = re.sub(match_term, match.group(0) + append_term, server_xml, flags=re.DOTALL)
+    server_xml = re.sub(
+        match_term,
+        lambda m: m.group(0).replace('port="8080"', f'port="{non_secure_port}"') + append_term,
+        server_xml,
+        flags=re.DOTALL,
+    )
 
     # Update defaultHost in Engine
     match_term = r'<Engine name="Catalina" defaultHost="localhost">'

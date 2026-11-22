@@ -1,5 +1,14 @@
 # CHANGELOG
 
+**2026-11-22**
+Add `HOSTNAME_FQDN` environment variable to override the Tomcat Host (virtual host) name, enabling
+stable request routing in Kubernetes deployments. Defaults to `socket.getfqdn()` (the container hostname
+in Docker, or the container ID in Kubernetes unless `-h` is passed).
+
+**2026-11-21**
+Add dynamic non-secure (HTTP) port `TC_NON_SECURE_PORT` (default 8090), configurable via env var.
+Please not this changes the previous default non-secure port from 8080 to 8090.
+
 **2026-11-08**
 Update to Apache Tomcat v9.0.123
 
