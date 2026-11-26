@@ -49,9 +49,7 @@ def configure_tomcat(tomcat_config: dict, keystore_config: dict):
     keystore_pass_path = os.path.join(os.environ['SECRETS_HOME'], keystore_config['keystore_pass'])
     if not os.path.isfile(keystore_pass_path):
         keystore_pass = gen_random_password()
-        with open(keystore_pass_path, 'w') as f:
-            f.write(keystore_pass)
-        os.chmod(keystore_pass_path, 0o600)
+        write_secret(keystore_pass_path, keystore_pass)
 
     else:
         with open(keystore_pass_path, 'r') as f:
@@ -133,7 +131,7 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
     # and add UTF-8 URIEncoding. The connector is matched by its protocol
     # (not its port) so the replacement works regardless of the starting port.
     match_term = r'<Connector[^>]*protocol="HTTP/1.1"(.*?)maxParameterCount="1000"'
-    append_term = "\n\t           URIEncoding=\"UTF-8\""
+    append_term = "\n\t         URIEncoding=\"UTF-8\""
 
     server_xml = re.sub(
         match_term,
@@ -242,30 +240,8 @@ def configure_tomcat_manager(org: str, runtime_env: str, fqdn: str):
     mgr_xml_dir = os.path.join(os.environ['CATALINA_BASE'], 'conf', 'Catalina', fqdn)
     mgr_xml_path = os.path.join(os.environ['CATALINA_BASE'], 'conf', 'Catalina', fqdn, 'manager.xml')
 
-    # Build the RemoteAddrValve allow list. By default only loopback and 192.x
-    # addresses are allowed, so the Manager is only reachable from the same
-    # host. Set REMOTE_ADDR_ALLOW to a comma-separated list of CIDRs/patterns
-    # (for example the Kubernetes pod CIDR, e.g. 10.42.0.0/16) to permit
-    # cross-host access. Defaults to the loopback-only list when unset.
-    default_allow = "127.\\d+\\.\\d+\\.\\d+|192.\\d+\\.\\d+\\.\\d+|::1|0:0:0:0:0:0:0:1"
-    remote_addr_allow = os.environ.get('REMOTE_ADDR_ALLOW', default_allow)
-    if remote_addr_allow:
-        remote_addr_allow = ",".join(
-            item.strip().strip('"').strip("'") for item in remote_addr_allow.split(",")
-        )
-
-    mgr_xml_template = r"""<?xml version="1.0" encoding="UTF-8" ?>
-<Context privileged="true" antiResourceLocking="false"
-         docBase="${catalina.home}/webapps/manager">
-<CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor"
-                 sameSiteCookies="strict" />
-<Valve className="org.apache.catalina.valves.RemoteAddrValve"
-       allow="REMOTE_ADDR_ALLOW_PLACEHOLDER" />
-<Manager sessionAttributeValueClassNameFilter="java\.lang\.(?:Boolean|Integer|Long|Number|String)|org\.apache\.catalina\.filters\.CsrfPreventionFilter\$LruCache(?:\$1)?|java\.util\.(?:Linked)?HashMap"/>
-</Context>
-    """
-
-    mgr_xml_content = mgr_xml_template.replace("REMOTE_ADDR_ALLOW_PLACEHOLDER", remote_addr_allow)
+    # Build the RemoteAddrValve allow list (see build_remote_addr_allow()).
+    mgr_xml_content = build_manager_xml(build_remote_addr_allow())
 
     if not os.path.isdir(mgr_xml_dir):
         os.makedirs(mgr_xml_dir)
@@ -420,6 +396,50 @@ def gen_random_password(length: int = 16) -> str:
     password = ''.join(random.choice(characters) for i in range(length))
 
     return password
+
+
+# Default RemoteAddrValve allow list: loopback + 192.168.0.0/16 only. The Manager
+# is reachable only from the same host (or a 192.168.x.x network).
+DEFAULT_ALLOW = "127.\\d+\\.\\d+\\.\\d+|192.\\d+\\.\\d+\\.\\d+|::1|0:0:0:0:0:0:0:1"
+
+MANAGER_XML_TEMPLATE = r"""<?xml version="1.0" encoding="UTF-8" ?>
+<Context privileged="true" antiResourceLocking="false"
+         docBase="${catalina.home}/webapps/manager">
+<CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor"
+                 sameSiteCookies="strict" />
+<Valve className="org.apache.catalina.valves.RemoteAddrValve"
+       allow="REMOTE_ADDR_ALLOW_PLACEHOLDER" />
+<Manager sessionAttributeValueClassNameFilter="java\.lang\.(?:Boolean|Integer|Long|Number|String)|org\.apache\.catalina\.filters\.CsrfPreventionFilter\$LruCache(?:\$1)?|java\.util\.(?:Linked)?HashMap"/>
+</Context>
+    """
+
+
+def build_remote_addr_allow() -> str:
+    """Return the RemoteAddrValve allow list.
+
+    Defaults to the loopback-only list (see DEFAULT_ALLOW) unless the
+    REMOTE_ADDR_ALLOW environment variable is set. The value is a comma-separated
+    list of CIDRs or address patterns; surrounding quotes and whitespace are
+    stripped from each entry.
+    """
+    allow = os.environ.get('REMOTE_ADDR_ALLOW', DEFAULT_ALLOW)
+    if allow:
+        allow = "|".join(
+            item.strip().strip('"').strip("'") for item in allow.split(",")
+        )
+    return allow
+
+
+def build_manager_xml(allow_list: str) -> str:
+    """Returns the manager.xml Context content with the allow list substituted."""
+    return MANAGER_XML_TEMPLATE.replace("REMOTE_ADDR_ALLOW_PLACEHOLDER", allow_list)
+
+
+def write_secret(path: str, content: str) -> None:
+    """Write a secret file with restrictive 0o600 permissions."""
+    with open(path, 'w') as f:
+        f.write(content)
+    os.chmod(path, 0o600)
 
 
 def parse_config():

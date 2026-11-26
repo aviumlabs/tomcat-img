@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and run static tests
+        uses: docker/build-and-test@v5
+        with:
+          dockerfile: .
+          build: |
+            aviumlabs/tomcat:${{ github.ref_name }}-alpine
+          tests: |
+            tests/run_tests.py
+
+  runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build, run, and verify the container at runtime
+        run: |
+          # Builds the image, runs it with the full volume set, verifies the
+          # Manager responds on loopback, secrets are 0600, and the RemoteAddrValve
+          # restricts cross-host access, then removes the container and volumes.
+          bash tests/run_runtime.sh aviumlabs/tomcat:${{ github.ref_name }}-alpine

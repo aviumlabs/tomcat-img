@@ -7,6 +7,12 @@ so a single-container `docker run` is unaffected. Set it to a comma-separated li
 CIDRs/patterns (e.g. the Kubernetes pod CIDR, e.g. `10.42.0.0/16`) to allow other hosts
 to reach the Manager text interface.
 
+### CI
+- Added a build/test pipeline (`.github/workflows/ci.yml`, `tests/build.sh`,
+  `tests/run_tests.py`) that builds the image and runs unit tests for
+  `entrypoint.sh` (valve allow-list and secret file permissions) and `deptools.py`
+  (Manager URL resolution).
+
 ### Security
 - `keystore.pass` (written on first Tomcat configuration) and `tomcat.conf` (written by
   `save_config`) are now created with `0o600` permissions instead of the default
