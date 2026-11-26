@@ -1,5 +1,18 @@
 # CHANGELOG
 
+**2026-11-25**
+Add `REMOTE_ADDR_ALLOW` environment variable to widen the Tomcat Manager `RemoteAddrValve`
+allow list for cross-host access. Defaults to the loopback-only list (same as before),
+so a single-container `docker run` is unaffected. Set it to a comma-separated list of
+CIDRs/patterns (e.g. the Kubernetes pod CIDR, e.g. `10.42.0.0/16`) to allow other hosts
+to reach the Manager text interface.
+
+### Security
+- `keystore.pass` (written on first Tomcat configuration) and `tomcat.conf` (written by
+  `save_config`) are now created with `0o600` permissions instead of the default
+  `0o664`. This prevents other users on the host from reading the keystore password
+  and configuration from `/opt/secrets`.
+
 **2026-11-22**
 Add `HOSTNAME_FQDN` environment variable to override the Tomcat Host (virtual host) name, enabling
 stable request routing in Kubernetes deployments. Defaults to `socket.getfqdn()` (the container hostname

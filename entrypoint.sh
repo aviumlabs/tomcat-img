@@ -51,6 +51,7 @@ def configure_tomcat(tomcat_config: dict, keystore_config: dict):
         keystore_pass = gen_random_password()
         with open(keystore_pass_path, 'w') as f:
             f.write(keystore_pass)
+        os.chmod(keystore_pass_path, 0o600)
 
     else:
         with open(keystore_pass_path, 'r') as f:
@@ -241,16 +242,30 @@ def configure_tomcat_manager(org: str, runtime_env: str, fqdn: str):
     mgr_xml_dir = os.path.join(os.environ['CATALINA_BASE'], 'conf', 'Catalina', fqdn)
     mgr_xml_path = os.path.join(os.environ['CATALINA_BASE'], 'conf', 'Catalina', fqdn, 'manager.xml')
 
-    mgr_xml_content = r"""<?xml version="1.0" encoding="UTF-8" ?>
+    # Build the RemoteAddrValve allow list. By default only loopback and 192.x
+    # addresses are allowed, so the Manager is only reachable from the same
+    # host. Set REMOTE_ADDR_ALLOW to a comma-separated list of CIDRs/patterns
+    # (for example the Kubernetes pod CIDR, e.g. 10.42.0.0/16) to permit
+    # cross-host access. Defaults to the loopback-only list when unset.
+    default_allow = "127.\\d+\\.\\d+\\.\\d+|192.\\d+\\.\\d+\\.\\d+|::1|0:0:0:0:0:0:0:1"
+    remote_addr_allow = os.environ.get('REMOTE_ADDR_ALLOW', default_allow)
+    if remote_addr_allow:
+        remote_addr_allow = ",".join(
+            item.strip().strip('"').strip("'") for item in remote_addr_allow.split(",")
+        )
+
+    mgr_xml_template = r"""<?xml version="1.0" encoding="UTF-8" ?>
 <Context privileged="true" antiResourceLocking="false"
          docBase="${catalina.home}/webapps/manager">
 <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor"
                  sameSiteCookies="strict" />
 <Valve className="org.apache.catalina.valves.RemoteAddrValve"
-       allow="127.\d+\.\d+\.\d+|192.\d+\.\d+\.\d+|::1|0:0:0:0:0:0:0:1" />
+       allow="REMOTE_ADDR_ALLOW_PLACEHOLDER" />
 <Manager sessionAttributeValueClassNameFilter="java\.lang\.(?:Boolean|Integer|Long|Number|String)|org\.apache\.catalina\.filters\.CsrfPreventionFilter\$LruCache(?:\$1)?|java\.util\.(?:Linked)?HashMap"/>
 </Context>
     """
+
+    mgr_xml_content = mgr_xml_template.replace("REMOTE_ADDR_ALLOW_PLACEHOLDER", remote_addr_allow)
 
     if not os.path.isdir(mgr_xml_dir):
         os.makedirs(mgr_xml_dir)
@@ -455,6 +470,7 @@ def save_config(tomcat_config: dict, keystore_config: dict):
 
     with open(conf_file, 'w') as configfile:
         parser.write(configfile)
+    os.chmod(conf_file, 0o600)
 
 
 if __name__ == "__main__":

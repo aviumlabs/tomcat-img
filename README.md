@@ -26,6 +26,10 @@ ports. Both ports can be set dynamically via environment variables.
 The manager webapp is activated and the default passwords are located in the 
 /opt/secrets volume.
 
+All secrets in `/opt/secrets` are created with `0o600` permissions (owner read/write
+only), including `tomcat.conf`, `keystore.pass`, `manager.pass`, `rpauser.pass`, and
+`jmxuser.pass`. This ensures only the container's owner can read them.
+
 
 ### TLS Certificate
 A TLS certificiate is generated at build time. The certificate information is 
@@ -119,6 +123,9 @@ Verify the value resolves from inside the pod:
 
 ```sh
 kubectl exec -it ap1 -- /bin/ash
+```
+
+```sh
 getent hosts prod.tomcat.svc.cluster.local
 ```
 
@@ -146,9 +153,20 @@ spec:
           env:
             - name: INST_NAME
               value: "tc1"
+          env:
+            - name: INST_NAME
+              value: "tc1"
             - name: HOSTNAME_FQDN
               value: "prod.tomcat.svc.cluster.local"
+            # Allow cross-host access to the Manager (e.g. the pod CIDR).
+            # Required here because HOSTNAME_FQDN resolves to a Service IP, which
+            # is not on the loopback-only default allow list.
+            - name: REMOTE_ADDR_ALLOW
+              value: "10.42.0.0/16"
             - name: TC_NON_SECURE_PORT
+              value: "8090"
+            - name: TC_SECURE_PORT
+              value: "8443"
               value: "8090"
             - name: TC_SECURE_PORT
               value: "8443"
@@ -183,6 +201,35 @@ spec:
 > DNS name is used (`socket.getfqdn()`), which in Docker is the value from `docker run -h`
 > and in Kubernetes is the container ID. For stable routing in Kubernetes, always set
 > `HOSTNAME_FQDN` to the Service FQDN.
+
+### Manager access control (RemoteAddrValve)
+
+The Tomcat Manager text interface is protected by a `RemoteAddrValve` that, by
+default, only allows loopback (`127.0.0.0/8`) and `192.168.0.0/16` addresses.
+This keeps the Manager reachable only from the same host it runs on, which is
+what a single-container `docker run` setup needs.
+
+To allow cross-host access (for example from other pods or services in
+Kubernetes), set the `REMOTE_ADDR_ALLOW` environment variable to a
+comma-separated list of CIDRs or address patterns. Each value is added to the
+allow list (joined with `|`). For example, to allow the default Kubernetes pod
+network (`10.42.0.0/16`) and a custom service CIDR:
+
+```yaml
+env:
+  - name: REMOTE_ADDR_ALLOW
+    value: "10.42.0.0/16,172.18.0.0/16"
+```
+
+The default pod CIDR can be discovered with:
+
+```sh
+kubectl config view --raw -o jsonpath='{.clusters[?(@.cluster.networks[?(@.cidr != null)]).cluster.networks[?(@.cidr != null)]}.cluster.networks[?(@.cidr != null)]}.cidr'
+```
+
+> **Note:** `REMOTE_ADDR_ALLOW` is optional. If it is not set, only loopback and
+> `192.168.0.0/16` addresses are allowed. Set it to the pod network CIDR(s) when
+> the Manager must be reachable from other hosts.
 
 ## Tomcat Testing
 
