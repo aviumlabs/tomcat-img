@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+# Copyright 2024, 2025, 2026 Michael Konrad 
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # Build the image, run it with volumes, and verify runtime behavior that
 # static tests cannot catch:
 #   1. Tomcat boots via entrypoint.sh (catalina.sh run)
@@ -15,18 +28,28 @@ set -euo pipefail
 
 TAG="${1:-aviumlabs/tomcat:${GITHUB_REF_NAME:-main}-alpine}"
 CONTAINER="ap1"
-FQDN="ap1.aviumlabs.test"
+
+# Load ports/instance name from .env if present so the published ports and the
+# container's environment come from the file (falling back to the defaults
+# below when .env is absent or a value is unset).
+if [ -f .env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . .env
+  set +a
+fi
+
 SECURE_PORT="${TC_SECURE_PORT:-8443}"
 NON_SECURE_PORT="${TC_NON_SECURE_PORT:-8090}"
+FQDN="${TC_HOSTNAME_FQDN:-ap1.aviumlabs.test}"
 
-# REMOTE_ADDR_ALLOW must be set on the FIRST run so the RemoteAddrValve bakes
-# the container's bridge IP into manager.xml. Without it the valve defaults to
-# loopback-only and the Manager is unreachable from the test host.
-ALLOW_LIST="127.0.0.1|::1|172.16.0.0/12"
+# REMOTE_ADDR_ALLOW is loaded from .env (first run) so the RemoteAddrValve bakes
+# the allow list into manager.xml. It must include the bridge network so the
+# Manager is reachable from the test host.
 
 # Clean up any previous container/volumes from an earlier run.
 docker rm -f "${CONTAINER}" >/dev/null 2>&1 || true
-for v in ap1_tc_secrets ap1_tc_backup ap1_tc_inst_logs ap1_tc_inst_conf ap1_tc_inst_webapps; do
+for v in ${TC_NAME}_tc_secrets ${TC_NAME}_tc_backup ${TC_NAME}_tc_inst_logs ${TC_NAME}_tc_inst_conf ${TC_NAME}_tc_inst_webapps; do
   docker volume rm "${v}" >/dev/null 2>&1 || true
 done
 
@@ -36,16 +59,15 @@ docker build --pull -t "${TAG}" .
 echo "==> Starting container ${CONTAINER} (hostname ${FQDN})"
 docker run -d \
   --name "${CONTAINER}" \
-  -h "${FQDN}" \
-  -e HOSTNAME_FQDN="${FQDN}" \
-  -e REMOTE_ADDR_ALLOW="${ALLOW_LIST}" \
-  -p "${NON_SECURE_PORT}:${NON_SECURE_PORT}" \
-  -p "${SECURE_PORT}:${SECURE_PORT}" \
-  -v ap1_tc_secrets:/opt/secrets \
-  -v ap1_tc_backup:/opt/backup \
-  -v ap1_tc_inst_logs:/opt/tomcat/instances/tc1/logs \
-  -v ap1_tc_inst_conf:/opt/tomcat/instances/tc1/conf \
-  -v ap1_tc_inst_webapps:/opt/tomcat/instances/tc1/webapps \
+  --env-file .env \
+  -e TC_HOSTNAME_FQDN="${FQDN}" \
+  -p "${TC_NON_SECURE_PORT}:${TC_NON_SECURE_PORT}" \
+  -p "${TC_SECURE_PORT}:${TC_SECURE_PORT}" \
+  -v ${TC_NAME}_tc_secrets:/opt/secrets \
+  -v ${TC_NAME}_tc_backup:/opt/backup \
+  -v ${TC_NAME}_tc_inst_logs:/opt/tomcat/instances/${TC_INSTANCE_NAME}/logs \
+  -v ${TC_NAME}_tc_inst_conf:/opt/tomcat/instances/${TC_INSTANCE_NAME}/conf \
+  -v ${TC_NAME}_tc_inst_webapps:/opt/tomcat/instances/${TC_INSTANCE_NAME}/webapps \
   "${TAG}"
 
 echo "==> Waiting for Tomcat to start (timeout 60s)"
@@ -61,7 +83,7 @@ echo "==> Tomcat startup logs"
 docker logs "${CONTAINER}" || true
 
 # The Manager text interface listens on the non-secure port (8090) by default.
-HTTP_PORT="${NON_SECURE_PORT}"
+HTTP_PORT="${TC_NON_SECURE_PORT}"
 
 # http_code <URL>
 # Run curl inside the container and return the HTTP status code. The URL is
@@ -109,7 +131,7 @@ fi
 
 echo "==> [4/4] Cleaning up container and volumes"
 docker rm -f "${CONTAINER}"
-for v in ap1_tc_secrets ap1_tc_backup ap1_tc_inst_logs ap1_tc_inst_conf ap1_tc_inst_webapps; do
+for v in ${TC_NAME}_tc_secrets ${TC_NAME}_tc_backup ${TC_NAME}_tc_inst_logs ${TC_NAME}_tc_inst_conf ${TC_NAME}_tc_inst_webapps; do
   docker volume rm "${v}" >/dev/null 2>&1 || true
 done
 

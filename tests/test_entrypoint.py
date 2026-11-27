@@ -1,3 +1,16 @@
+# Copyright 2026 Michael Konrad 
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#       http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Unit tests for the testable helper functions in entrypoint.sh.
 
 entrypoint.sh is a Python script (with a ``#!/usr/bin/env python`` shebang) that
@@ -46,26 +59,26 @@ def _load_entrypoint():
 
 def test_default_allow_is_loopback_only():
     """With REMOTE_ADDR_ALLOW unset, the allow list is loopback + 192.168 only."""
-    os.environ.pop("REMOTE_ADDR_ALLOW", None)
+    os.environ.pop("TC_REMOTE_ADDR_ALLOW", None)
     allow = _load_entrypoint().build_remote_addr_allow()
     assert allow == r"127.\d+\.\d+\.\d+|192.\d+\.\d+\.\d+|::1|0:0:0:0:0:0:0:1"
 
 
 def test_opt_in_single_cidr():
     """A single CIDR is used verbatim."""
-    os.environ["REMOTE_ADDR_ALLOW"] = "10.42.0.0/16"
+    os.environ["TC_REMOTE_ADDR_ALLOW"] = "10.42.0.0/16"
     assert _load_entrypoint().build_remote_addr_allow() == "10.42.0.0/16"
 
 
 def test_opt_in_multi_cidr_strips_quotes_and_whitespace():
     """Comma-separated entries have surrounding quotes/whitespace stripped and are joined with `|`."""
-    os.environ["REMOTE_ADDR_ALLOW"] = '10.42.0.0/16, "198.51.100.0/24"'
+    os.environ["TC_REMOTE_ADDR_ALLOW"] = '10.42.0.0/16, "198.51.100.0/24"'
     assert _load_entrypoint().build_remote_addr_allow() == "10.42.0.0/16|198.51.100.0/24"
 
 
 def test_build_manager_xml_substitutes_allow_list():
     """The manager.xml template has the allow list substituted in."""
-    os.environ["REMOTE_ADDR_ALLOW"] = "10.42.0.0/16"
+    os.environ["TC_REMOTE_ADDR_ALLOW"] = "10.42.0.0/16"
     xml = _load_entrypoint().build_manager_xml(
         _load_entrypoint().build_remote_addr_allow()
     )
@@ -76,7 +89,7 @@ def test_build_manager_xml_substitutes_allow_list():
 
 def test_write_secret_is_0600():
     """Secret files are created with 0o600 (owner read/write only)."""
-    os.environ.pop("REMOTE_ADDR_ALLOW", None)
+    os.environ.pop("TC_REMOTE_ADDR_ALLOW", None)
     d = tempfile.mkdtemp()
     try:
         path = os.path.join(d, "secret.conf")
@@ -91,5 +104,5 @@ def test_write_secret_is_0600():
 
 def test_default_allow_never_allows_all():
     """The default allow list must never be the insecure 0.0.0.0/0."""
-    os.environ.pop("REMOTE_ADDR_ALLOW", None)
+    os.environ.pop("TC_REMOTE_ADDR_ALLOW", None)
     assert "0.0.0.0/0" not in _load_entrypoint().build_remote_addr_allow()

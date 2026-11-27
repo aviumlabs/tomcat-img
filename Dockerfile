@@ -139,7 +139,7 @@ RUN set -xe \
     && chown -R tomcat:tomcat $CATALINA_BASE
 
 COPY tomcat.conf "$WORKDIR/.tomcat.conf"
-RUN chown tomcat:tomcat "$WORKDIR/.tomcat.conf"
+RUN chown -R tomcat:tomcat $WORKDIR
 RUN chmod 600 "$WORKDIR/.tomcat.conf"
 
 COPY entrypoint.sh /usr/local/bin/

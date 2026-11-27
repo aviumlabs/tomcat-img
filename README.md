@@ -27,16 +27,16 @@ The manager webapp is activated and the default passwords are located in the
 /opt/secrets volume.
 
 All secrets in `/opt/secrets` are created with `0o600` permissions (owner read/write
-only), including `tomcat.conf`, `keystore.pass`, `manager.pass`, `rpauser.pass`, and
+only), including `tomcat.conf`, `keystore.pass`, `manager.pass`, `rpausepass`, and
 `jmxuser.pass`. This ensures only the container's owner can read them.
 
 
-### TLS Certificate
+## TLS Certificate
 A TLS certificiate is generated at build time. The certificate information is 
 generated based on the values defined in the tomcat.config file's `keystore` 
 section.
 
-### Ports
+## Ports
 
 Two connectors are configured dynamically at runtime:
 
@@ -53,11 +53,10 @@ so the port must be greater than 1024 (ports below 1024 require root).
 > resetting `configured = false` in `tomcat.conf` and restarting the container.
 
 
-## Build an Image
+## Default Image Build
 
-### Build Default
 
-**Regular build**
+**Build the image:**
 ```sh
 export TC_VERSION=9.0.123
 ```
@@ -66,33 +65,154 @@ export TC_VERSION=9.0.123
 docker build --pull --no-cache -t aviumlabs/tomcat:$TC_VERSION-alpine .
 ```
 
-**Build with sbom and provenance** 
+**Build with sbom and provenance:** 
 ```sh
 docker build --pull --no-cache -t aviumlabs/tomcat:$TC_VERSION-alpine --provenance=mode=max --sbom=true .
 ```
 
-The port settings match the defaults in the Dockerfile and are required to be set to use the run 
-command below with this image.
+## Default Container Run
+
+** Source the environment variables needed to start the container:**
 ```sh
-export TC_NON_SECURE_PORT=8090
+set -a
 ```
 
 ```sh
-export TC_SECURE_PORT=8443
+. .env
 ```
 
 ```sh
-export INST_NAME=tc1
+set +a
+```
+
+**Start the container:**
+```sh
+docker run \
+--name ${TC_NAME} \
+--env-file .env \
+-e TC_HOSTNAME_FQDN=${TC_HOSTNAME_FQDN} \
+-p ${TC_NON_SECURE_PORT}:${TC_NON_SECURE_PORT} \
+-p ${TC_SECURE_PORT}:${TC_SECURE_PORT} \
+-v ${TC_NAME}_tc_secrets:/opt/secrets \
+-v ${TC_NAME}_tc_backup:/opt/backup \
+-v ${TC_NAME}_tc_inst_logs:/opt/tomcat/instances/${TC_INSTANCE_NAME}/logs \
+-v ${TC_NAME}_tc_inst_conf:/opt/tomcat/instances/${TC_INSTANCE_NAME}/conf \
+-v ${TC_NAME}_tc_inst_webapps:/opt/tomcat/instances/${TC_INSTANCE_NAME}/webapps \
+-it --rm aviumlabs/tomcat:${TC_VERSION}-alpine 
+```
+
+## Default Runtime Access
+
+```sh
+docker exec -it -w /opt/tomcat $TC_NAME /bin/ash
+```
+
+## Build Your Own Image
+
+The image ships with default settings, but you can customize it for your
+environment before building. Two files control the image:
+
+- **`tomcat.conf`** — the Tomcat instance configuration: the Manager and Tomcat
+  users (`rpauser`, `jmxuser`), their password files, and the keystore section.
+- **`.env`** — the container environment: the HTTP/HTTPS ports, the instance
+  name, and the virtual host name.
+
+**1. Edit `tomcat.conf`**
+
+Change the values to match your deployment. For example, to use a different
+Manager user and password file:
+
+```ini
+[tomcat]
+home = /opt/tomcat
+configured = false
+pwlength = 16
+runtime_env = Production
+manager = manager
+rpauser = rpauser
+jmxuser = jmxuser
+managerpass = manager.pass
+rpapass = rpauser.pass
+jmxpass = jmxuser.pass
+
+
+[keystore]
+org = Avium Labs
+locality = Washington
+country = US
+keystore = tomcat.jks
+keystore_pass = keystore.pass
+validity = 180
+```
+
+**2. Edit `.env`**
+
+Set the ports, instance name, and virtual host. These values are loaded with
+`docker run --env-file .env` and seed the container's environment:
+
+```sh
+TC_NAME=ap1
+TC_NON_SECURE_PORT=8090
+TC_SECURE_PORT=8443
+TC_INSTANCE_NAME=tc1
+TC_HOSTNAME_FQDN=ap1.aviumlabs.test
+```
+
+- `TC_NON_SECURE_PORT` / `TC_SECURE_PORT` must be greater than 1024 (the
+  container runs as an unprivileged user).
+- `INSTANCE_NAME` must match the instance name used in the volume mount paths.
+- `HOSTNAME_FQDN` is used for the Tomcat `Host` element, the HTTPS certificate
+  `keyAlias`, and the Manager virtual-host directory.
+
+**3. Build**
+
+```sh
+export TC_VERSION=9.0.123
 ```
 
 ```sh
-docker run -h ap1.aviumlabs.test --name ap1 -p ${TC_NON_SECURE_PORT}:${TC_NON_SECURE_PORT} -p ${TC_SECURE_PORT}:${TC_SECURE_PORT} -v ap1_tc_backup:/opt/backup -v ap1_tc_inst_logs:/opt/tomcat/instances/$INST_NAME/logs -v ap1_tc_inst_conf:/opt/tomcat/instances/$INST_NAME/conf -v ap1_tc_secrets:/opt/secrets -v ap1_tc_inst_webapps:/opt/tomcat/instances/$INST_NAME/webapps -it --rm aviumlabs/tomcat:$TC_VERSION-alpine
+docker build --pull --no-cache -t <your_namespace>/tomcat:${TC_VERSION}-alpine .
 ```
 
-## Runtime
+**4. Run**
+
+Source the environment variables needed to start the container:
+```sh
+set -a
+```
 
 ```sh
-docker exec -it -w /opt/tomcat ap1 /bin/ash
+. .env
+```
+
+```sh
+set +a
+```
+
+Start the container:
+```sh
+docker run \
+--name ${TC_HOSTNAME} \
+--env-file .env \
+-e TC_HOSTNAME_FQDN=${TC_HOSTNAME_FQDN} \
+-p ${TC_NON_SECURE_PORT}:${TC_NON_SECURE_PORT} \
+-p ${TC_SECURE_PORT}:${TC_SECURE_PORT} \
+-v ${TC_NAME}_tc_secrets:/opt/secrets \
+-v ${TC_NAME}_tc_backup:/opt/backup \
+-v ${TC_NAME}_tc_inst_logs:/opt/tomcat/instances/${TC_INSTANCE_NAME}/logs \
+-v ${TC_NAME}_tc_inst_conf:/opt/tomcat/instances/${TC_INSTANCE_NAME}/conf \
+-v ${TC_NAME}_tc_inst_webapps:/opt/tomcat/instances/${TC_INSTANCE_NAME}/webapps \
+-it --rm aviumlabs/tomcat:${TC_VERSION}-alpine
+```
+
+> **Note:** `server.xml` is only edited on the first start, so changing a port
+> requires resetting `configured = false` in `tomcat.conf` and restarting the
+> container.
+
+**5. Runtime Access
+
+```sh
+docker exec -it -w /opt/tomcat <container_name> /bin/ash
 ```
 
 ## Kubernetes Deployment
@@ -103,14 +223,14 @@ This image can run both in Docker and in Kubernetes.
 
 The Tomcat `Host` element routes requests based on the `Host` HTTP header. By default the
 `Host` name is set to the container's fully-qualified DNS name (`socket.getfqdn()`), which
-in Docker is the value passed with `docker run -h`. In Kubernetes, `socket.getfqdn()` returns
+in Docker this is the container's hostname. In Kubernetes, `socket.getfqdn()` returns
 the container ID (a random hash), so you must supply the desired `Host` name explicitly.
 
 Set the `HOSTNAME_FQDN` environment variable to the Kubernetes Service FQDN, e.g.:
 
 ```yaml
 env:
-  - name: HOSTNAME_FQDN
+  - name: TC_HOSTNAME_FQDN
     value: "prod.tomcat.svc.cluster.local"
 ```
 
@@ -151,17 +271,17 @@ spec:
         - name: tomcat
           image: aviumlabs/tomcat:9.0.123-alpine
           env:
-            - name: INST_NAME
+            - name: TC_INSTANCE_NAME
               value: "tc1"
           env:
-            - name: INST_NAME
+            - name: TC_INSTANCE_NAME
               value: "tc1"
-            - name: HOSTNAME_FQDN
+            - name: TC_HOSTNAME_FQDN
               value: "prod.tomcat.svc.cluster.local"
             # Allow cross-host access to the Manager (e.g. the pod CIDR).
             # Required here because HOSTNAME_FQDN resolves to a Service IP, which
             # is not on the loopback-only default allow list.
-            - name: REMOTE_ADDR_ALLOW
+            - name: TC_REMOTE_ADDR_ALLOW
               value: "10.42.0.0/16"
             - name: TC_NON_SECURE_PORT
               value: "8090"
@@ -197,12 +317,8 @@ spec:
           emptyDir: {}
 ```
 
-> **Note:** `HOSTNAME_FQDN` is optional. If it is not set, the container's fully-qualified
-> DNS name is used (`socket.getfqdn()`), which in Docker is the value from `docker run -h`
-> and in Kubernetes is the container ID. For stable routing in Kubernetes, always set
-> `HOSTNAME_FQDN` to the Service FQDN.
 
-### Manager access control (RemoteAddrValve)
+## Manager access control (RemoteAddrValve)
 
 The Tomcat Manager text interface is protected by a `RemoteAddrValve` that, by
 default, only allows loopback (`127.0.0.0/8`) and `192.168.0.0/16` addresses.
@@ -217,7 +333,7 @@ network (`10.42.0.0/16`) and a custom service CIDR:
 
 ```yaml
 env:
-  - name: REMOTE_ADDR_ALLOW
+  - name: TC_REMOTE_ADDR_ALLOW
     value: "10.42.0.0/16,172.18.0.0/16"
 ```
 
@@ -227,9 +343,6 @@ The default pod CIDR can be discovered with:
 kubectl config view --raw -o jsonpath='{.clusters[?(@.cluster.networks[?(@.cidr != null)]).cluster.networks[?(@.cidr != null)]}.cluster.networks[?(@.cidr != null)]}.cidr'
 ```
 
-> **Note:** `REMOTE_ADDR_ALLOW` is optional. If it is not set, only loopback and
-> `192.168.0.0/16` addresses are allowed. Set it to the pod network CIDR(s) when
-> the Manager must be reachable from other hosts.
 
 ## Tomcat Testing
 
@@ -254,6 +367,7 @@ Push to docker hub:
 docker push aviumlabs/tomcat:$TC_VERSION-alpine
 ```
 
+---
 
 ## Issues
 

@@ -60,10 +60,9 @@ def configure_tomcat(tomcat_config: dict, keystore_config: dict):
     locality = keystore_config['locality']
     country = keystore_config['country']
     validity = keystore_config['validity']
-    server_name = os.environ['HOSTNAME']
     # Use the requested Host/FQDN if provided (e.g. the Kubernetes Service FQDN),
     # otherwise fall back to the container's fully-qualified DNS name.
-    fqdn = os.environ.get('HOSTNAME_FQDN', socket.getfqdn())
+    fqdn = os.environ.get('TC_HOSTNAME_FQDN', socket.getfqdn())
     d_name = f"CN={fqdn},L={locality},O={org},C={country}"
     keystore_path = os.path.join(os.environ['CATALINA_BASE'], 'conf', keystore_config['keystore'])
     if not os.path.isfile(keystore_path):
@@ -114,7 +113,14 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
     # Add SSL Connector
     tls_port = os.environ['TC_SECURE_PORT']
     match_line = r'<Service name="Catalina">'
-    connector = f"\n\n    <Connector port=\"{tls_port}\" maxThreads=\"200\" scheme=\"https\" secure=\"true\" SSLEnabled=\"true\" keystoreFile=\"{keystore_path}\" keystorePass=\"{keystore_pass}\" keyAlias=\"{fqdn}\" sslEnabledProtocols=\"TLSv1.3\" clientAuth=\"false\" sslProtocol=\"TLS\" URIEncoding=\"UTF-8\" />"
+    connector = (
+        f"\n\n    <Connector port=\"{tls_port}\" maxThreads=\"200\" scheme=\"https\" "
+        f"\n\t       secure=\"true\" SSLEnabled=\"true\" keystoreFile=\"{keystore_path}\" "
+        f"\n\t       keystorePass=\"{keystore_pass}\" keyAlias=\"{fqdn}\" "
+        f"\n\t       sslEnabledProtocols=\"TLSv1.3\" clientAuth=\"false\" "
+        f"\n\t       sslProtocol=\"TLS\""
+        f"\n\t       URIEncoding=\"UTF-8\" />"
+    )
 
     server_xml = re.sub(match_line, match_line + connector, server_xml)
 
@@ -131,18 +137,18 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
     # and add UTF-8 URIEncoding. The connector is matched by its protocol
     # (not its port) so the replacement works regardless of the starting port.
     match_term = r'<Connector[^>]*protocol="HTTP/1.1"(.*?)maxParameterCount="1000"'
-    append_term = "\n\t         URIEncoding=\"UTF-8\""
+    append_term = "\n\t       URIEncoding=\"UTF-8\""
 
     server_xml = re.sub(
         match_term,
         lambda m: m.group(0).replace('port="8080"', f'port="{non_secure_port}"') + append_term,
         server_xml,
-        flags=re.DOTALL,
+        flags = re.DOTALL,
     )
 
     # Update defaultHost in Engine
     match_term = r'<Engine name="Catalina" defaultHost="localhost">'
-    replace_term = f'<Engine name="Catalina" defaultHost="{fqdn}" jvmRoute="{os.environ["INSTANCE_NAME"]}">'
+    replace_term = f'<Engine name="Catalina" defaultHost="{fqdn}" jvmRoute="{os.environ["TC_INSTANCE_NAME"]}">'
 
     # Preview the match
     #match = re.search(match_term, server_xml)
@@ -164,7 +170,7 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
 
     # Update AccessLog prefix to instance name
     match_term = r'prefix="localhost_access_log" suffix=".txt"'
-    replace_term = f'prefix="{os.environ["INSTANCE_NAME"]}-access-log" suffix=".txt"'
+    replace_term = f'prefix="{os.environ["TC_INSTANCE_NAME"]}-access-log" suffix=".txt"'
 
     # Preview the match
     #match = re.search(match_term, server_xml)
@@ -181,7 +187,7 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
 
 def configure_logging_properties():
     logging_properties_path = os.path.join(os.environ['CATALINA_BASE'], 'conf', 'logging.properties')
-    instance_name = os.environ['INSTANCE_NAME']
+    instance_name = os.environ['TC_INSTANCE_NAME']
 
     with open(logging_properties_path, 'r') as f:
         logging_properties = f.read()
@@ -297,6 +303,7 @@ def configure_tomcat_manager_users(tomcat_config: dict):
     rpa_pass_path = os.path.join(os.environ['SECRETS_HOME'], tomcat_config['rpapass'])
     jmx_pass_path = os.path.join(os.environ['SECRETS_HOME'], tomcat_config['jmxpass'])
 
+    # Future use, _PASS_FILEs are not currently populated by default.
     mgr_pass_file = os.environ['MGR_PASS_FILE']
     rpauser_pass_file = os.environ['RPAUSER_PASS_FILE']
     jmxuser_pass_file = os.environ['JMXUSER_PASS_FILE']
@@ -416,16 +423,15 @@ MANAGER_XML_TEMPLATE = r"""<?xml version="1.0" encoding="UTF-8" ?>
 
 def build_remote_addr_allow() -> str:
     """Return the RemoteAddrValve allow list.
-
     Defaults to the loopback-only list (see DEFAULT_ALLOW) unless the
     REMOTE_ADDR_ALLOW environment variable is set. The value is a comma-separated
     list of CIDRs or address patterns; surrounding quotes and whitespace are
     stripped from each entry.
     """
-    allow = os.environ.get('REMOTE_ADDR_ALLOW', DEFAULT_ALLOW)
+    allow = os.environ.get('TC_REMOTE_ADDR_ALLOW', DEFAULT_ALLOW)
     if allow:
         allow = "|".join(
-            item.strip().strip('"').strip("'") for item in allow.split(",")
+            item.strip().strip('"').strip("'") for item in allow.split(',')
         )
     return allow
 
@@ -478,6 +484,7 @@ def parse_config():
         if 'keystore' in parser:
             keystore_config = dict(parser['keystore'])
 
+        print("Configuration parsed successfully.")
         return tomcat_config, keystore_config
 
 
