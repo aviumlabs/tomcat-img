@@ -29,10 +29,8 @@ jobs:
           # The image ENTRYPOINT is entrypoint.sh; override it with python so
           # the unit tests run instead of launching Tomcat. --env-file .env
           # (committed) sets the env: TC_INSTANCE_NAME, ports, allow list.
-          # --workdir sets the container CWD so the relative tests/run_tests.py
-          # path resolves (busybox python does not resolve relative paths
-          # against the default CWD).
-          docker run --rm --workdir "${{ github.workspace }}" --entrypoint python --env-file .env aviumlabs/tomcat:${{ github.ref_name }}-alpine tests/run_tests.py
+          # --workdir sets the container CWD so the absolute /opt/tests/run_tests.py path is available (busybox python does not resolve relative paths against the default CWD)
+          docker run --rm --workdir "${{ github.workspace }}" --entrypoint python --env-file .env aviumlabs/tomcat:${{ github.ref_name }}-alpine /opt/tests/run_tests.py
 
   runtime:
     runs-on: ubuntu-latest
