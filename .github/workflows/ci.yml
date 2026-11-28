@@ -16,14 +16,16 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build and run static tests
-        uses: docker/build-and-test@v5
+      - name: Build image
+        uses: docker/build-push-action@v6
         with:
-          dockerfile: .
-          build: |
-            aviumlabs/tomcat:${{ github.ref_name }}-alpine
-          tests: |
-            tests/run_tests.py
+          context: .
+          push: false
+          load: true
+          tags: aviumlabs/tomcat:${{ github.ref_name }}-alpine
+
+      - name: Run static tests
+        run: docker run --rm aviumlabs/tomcat:${{ github.ref_name }}-alpine tests/run_tests.py
 
   runtime:
     runs-on: ubuntu-latest
