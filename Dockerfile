@@ -145,9 +145,6 @@ RUN chmod 600 "$WORKDIR/.tomcat.conf"
 COPY entrypoint.sh /usr/local/bin/
 RUN chmod +x /usr/local/bin/entrypoint.sh
 COPY tests/ /opt/tests/
-COPY entrypoint.sh /opt/entrypoint.sh
-RUN chmod +x /opt/entrypoint.sh
-
 
 ENTRYPOINT [ "entrypoint.sh" ]
 

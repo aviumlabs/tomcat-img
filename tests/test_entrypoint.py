@@ -26,8 +26,7 @@ import stat
 import tempfile
 from importlib.util import spec_from_file_location, module_from_spec
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ENTRYPOINT_SRC = os.path.join(REPO_ROOT, "entrypoint.sh")
+ENTRYPOINT_SRC = "/usr/local/bin/entrypoint.sh"
 
 _ENTRYPOINT_MODULE = None
 
