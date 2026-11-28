@@ -26,10 +26,12 @@ jobs:
 
       - name: Run static tests
         run: |
-          # The image's ENTRYPOINT is entrypoint.sh; override it with python so
-          # the unit tests run instead of launching Tomcat. --workdir points at
-          # the repo root so the tests resolve tests/run_tests.py. --env-file .env
-          # (committed) sets the entrypoint's env: TC_INSTANCE_NAME, ports, allow list.
+          # The image ENTRYPOINT is entrypoint.sh; override it with python so
+          # the unit tests run instead of launching Tomcat. --env-file .env
+          # (committed) sets the env: TC_INSTANCE_NAME, ports, allow list.
+          # --workdir sets the container CWD so the relative tests/run_tests.py
+          # path resolves (busybox python does not resolve relative paths
+          # against the default CWD).
           docker run --rm --workdir "${{ github.workspace }}" --entrypoint python --env-file .env aviumlabs/tomcat:${{ github.ref_name }}-alpine tests/run_tests.py
 
   runtime:
