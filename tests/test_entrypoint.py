@@ -61,19 +61,19 @@ def test_default_allow_is_loopback_only():
     """With REMOTE_ADDR_ALLOW unset, the allow list is loopback + 192.168 only."""
     os.environ.pop("TC_REMOTE_ADDR_ALLOW", None)
     allow = _load_entrypoint().build_remote_addr_allow()
-    assert allow == r"127.\d+\.\d+\.\d+|192.\d+\.\d+\.\d+|::1|0:0:0:0:0:0:0:1"
+    assert allow == "127.0.0.0/8,::1/128"
 
 
 def test_opt_in_single_cidr():
     """A single CIDR is used verbatim."""
     os.environ["TC_REMOTE_ADDR_ALLOW"] = "10.42.0.0/16"
-    assert _load_entrypoint().build_remote_addr_allow() == "10.42.0.0/16"
+    assert _load_entrypoint().build_remote_addr_allow() == "127.0.0.0/8,::1/128,10.42.0.0/16"
 
 
 def test_opt_in_multi_cidr_strips_quotes_and_whitespace():
-    """Comma-separated entries have surrounding quotes/whitespace stripped and are joined with `|`."""
+    """Comma-separated entries have surrounding quotes/whitespace stripped and are joined with `,`."""
     os.environ["TC_REMOTE_ADDR_ALLOW"] = '10.42.0.0/16, "198.51.100.0/24"'
-    assert _load_entrypoint().build_remote_addr_allow() == "10.42.0.0/16|198.51.100.0/24"
+    assert _load_entrypoint().build_remote_addr_allow() == "127.0.0.0/8,::1/128,10.42.0.0/16,198.51.100.0/24"
 
 
 def test_build_manager_xml_substitutes_allow_list():
@@ -82,9 +82,9 @@ def test_build_manager_xml_substitutes_allow_list():
     xml = _load_entrypoint().build_manager_xml(
         _load_entrypoint().build_remote_addr_allow()
     )
-    assert 'allow="10.42.0.0/16"' in xml
+    assert 'allow="127.0.0.0/8,::1/128,10.42.0.0/16"' in xml
     assert "REMOTE_ADDR_ALLOW_PLACEHOLDER" not in xml
-    assert 'className="org.apache.catalina.valves.RemoteAddrValve"' in xml
+    assert 'className="org.apache.catalina.valves.RemoteCIDRValve"' in xml
 
 
 def test_write_secret_is_0600():

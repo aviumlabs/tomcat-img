@@ -114,12 +114,13 @@ def configure_server_xml(keystore_path: str, keystore_pass: str, fqdn: str):
     tls_port = os.environ['TC_SECURE_PORT']
     match_line = r'<Service name="Catalina">'
     connector = (
-        f"\n\n    <Connector port=\"{tls_port}\" maxThreads=\"200\" scheme=\"https\" "
-        f"\n\t       secure=\"true\" SSLEnabled=\"true\" keystoreFile=\"{keystore_path}\" "
-        f"\n\t       keystorePass=\"{keystore_pass}\" keyAlias=\"{fqdn}\" "
-        f"\n\t       sslEnabledProtocols=\"TLSv1.3\" clientAuth=\"false\" "
+        f"\n\n    <Connector port=\"{tls_port}\" maxThreads=\"200\" scheme=\"https\""
+        f"\n\t       secure=\"true\" SSLEnabled=\"true\" keystoreFile=\"{keystore_path}\""
+        f"\n\t       keystorePass=\"{keystore_pass}\" keyAlias=\"{fqdn}\""
+        f"\n\t       sslEnabledProtocols=\"TLSv1.3\" clientAuth=\"false\""
         f"\n\t       sslProtocol=\"TLS\""
-        f"\n\t       URIEncoding=\"UTF-8\" />"
+        f"\n\t       URIEncoding=\"UTF-8\""
+        f"\n\t       />"
     )
 
     server_xml = re.sub(match_line, match_line + connector, server_xml)
@@ -405,35 +406,61 @@ def gen_random_password(length: int = 16) -> str:
     return password
 
 
-# Default RemoteAddrValve allow list: loopback + 192.168.0.0/16 only. The Manager
-# is reachable only from the same host (or a 192.168.x.x network).
-DEFAULT_ALLOW = "127.\\d+\\.\\d+\\.\\d+|192.\\d+\\.\\d+\\.\\d+|::1|0:0:0:0:0:0:0:1"
+# Default RemoteAddrValve allow list (comma-separated CIDRs, matching the
+# original Tomcat Manager valve). The Manager is reachable from the same
+# host and on the IPv6 loopback.
+DEFAULT_ALLOW = "127.0.0.0/8,::1/128"
 
-MANAGER_XML_TEMPLATE = r"""<?xml version="1.0" encoding="UTF-8" ?>
-<Context privileged="true" antiResourceLocking="false"
-         docBase="${catalina.home}/webapps/manager">
-<CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor"
-                 sameSiteCookies="strict" />
-<Valve className="org.apache.catalina.valves.RemoteAddrValve"
-       allow="REMOTE_ADDR_ALLOW_PLACEHOLDER" />
-<Manager sessionAttributeValueClassNameFilter="java\.lang\.(?:Boolean|Integer|Long|Number|String)|org\.apache\.catalina\.filters\.CsrfPreventionFilter\$LruCache(?:\$1)?|java\.util\.(?:Linked)?HashMap"/>
+MANAGER_XML_TEMPLATE = r"""<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Licensed to the Apache Software Foundation (ASF) under one or more
+  contributor license agreements.  See the NOTICE file distributed with
+  this work for additional information regarding copyright ownership.
+  The ASF licenses this file to You under the Apache License, Version 2.0
+  (the "License"); you may not use this file except in compliance with
+  the License.  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<!--
+
+    Context configuration file for the Tomcat Manager Web App
+
+-->
+<Context docBase="${catalina.home}/webapps/manager"
+         privileged="true" antiResourceLocking="false" >
+  <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor"
+                   sameSiteCookies="strict" />
+  <Valve className="org.apache.catalina.valves.RemoteCIDRValve"
+         allow="REMOTE_ADDR_ALLOW_PLACEHOLDER" />
+  <Manager sessionAttributeValueClassNameFilter="java\.lang\.(?:Boolean|Integer|Long|Number|String)|org\.apache\.catalina\.filters\.CsrfPreventionFilter\$LruCache(?:\$1)?|java\.util\.(?:Linked)?HashMap"/>
 </Context>
     """
 
 
 def build_remote_addr_allow() -> str:
-    """Return the RemoteAddrValve allow list.
-    Defaults to the loopback-only list (see DEFAULT_ALLOW) unless the
-    REMOTE_ADDR_ALLOW environment variable is set. The value is a comma-separated
-    list of CIDRs or address patterns; surrounding quotes and whitespace are
-    stripped from each entry.
+    """Return the RemoteCIDRValve allow list.
+
+    The default list is the comma-separated CIDRs in DEFAULT_ALLOW. Any
+    addresses provided in the TC_REMOTE_ADDR_ALLOW environment variable are
+    appended to that default list. The value is a comma-separated list of
+    CIDRs or address patterns (RemoteCIDRValve format); surrounding quotes and
+    whitespace are stripped from each entry.
     """
-    allow = os.environ.get('TC_REMOTE_ADDR_ALLOW', DEFAULT_ALLOW)
-    if allow:
-        allow = "|".join(
-            item.strip().strip('"').strip("'") for item in allow.split(',')
-        )
-    return allow
+    allow = list(DEFAULT_ALLOW.split(','))
+    user = os.environ.get('TC_REMOTE_ADDR_ALLOW')
+    if user:
+        for item in user.split(','):
+            cleaned = item.strip().strip('"').strip("'")
+            if cleaned:
+                allow.append(cleaned)
+    return ",".join(allow)
 
 
 def build_manager_xml(allow_list: str) -> str:

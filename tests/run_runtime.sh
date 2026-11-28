@@ -24,6 +24,12 @@
 #
 # Usage:
 #   ./tests/run_runtime.sh [-t TAG]
+#
+# The Manager credentials are read from the read-write config at
+# /opt/secrets/tomcat.conf (rpauser + rpapass point at the password files).
+#
+# Usage:
+#   ./tests/run_runtime.sh [-t TAG]
 set -euo pipefail
 
 TAG="${1:-aviumlabs/tomcat:${GITHUB_REF_NAME:-main}-alpine}"
@@ -83,6 +89,7 @@ echo "==> Tomcat startup logs"
 docker logs "${CONTAINER}" || true
 
 # The Manager text interface listens on the non-secure port (8090) by default.
+HTTPS_PORT="${TC_SECURE_PORT}"
 HTTP_PORT="${TC_NON_SECURE_PORT}"
 
 # http_code <URL>
@@ -91,6 +98,43 @@ HTTP_PORT="${TC_NON_SECURE_PORT}"
 # shell (avoiding the nested single-quote/quoting pitfalls of inline curl).
 http_code() {
   docker exec "${CONTAINER}" sh -c 'curl -s -o /dev/null -w "%{http_code}" "$1"' _ "$1"
+}
+
+# https_code <USER> <PASS> <URL>
+# curl -k (skip cert verification) with HTTP basic auth against the secure
+# connector and return the HTTP status code. The user, password, and URL are
+# expanded by the outer shell.
+https_code() {
+  docker exec "${CONTAINER}" sh -c 'curl -sk -u "$1:$2" -o /dev/null -w "%{http_code}" "$3"' _ "$1" "$2" "$3"
+}
+
+# rpa_creds <OUTPUT_VAR>
+# Read the RPA Manager credentials from the read-write config at
+# /opt/secrets/tomcat.conf (rpauser + rpapass names the password file).
+# Mirrors deptools.py::get_tomcat_rpa_credentials.
+rpa_creds() {
+  # Build the script as a string and pass it to busybox ash via `sh -c`
+  # (Alpine's sh does not support `sh -s-` to read from stdin).
+  local script
+  script=$(cat <<'SH'
+set -eu
+conf=/opt/secrets/tomcat.conf
+rpauser=$(awk -F= '/^[[:space:]]*rpauser[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print $2; exit}' "$conf")
+rpapass=$(awk -F= '/^[[:space:]]*rpapass[[:space:]]*=/{gsub(/[[:space:]]/,"",$2); print $2; exit}' "$conf")
+if [ -z "${rpauser}" ] || [ -z "${rpapass}" ]; then
+  echo "rpa_creds: missing rpauser/rpapass in $conf" >&2; exit 1
+fi
+if [ ! -f "/opt/secrets/${rpapass}" ]; then
+  echo "rpa_creds: password file /opt/secrets/${rpapass} not found" >&2; exit 1
+fi
+rpa_pass=$(tr -d '[:space:]' < "/opt/secrets/${rpapass}")
+if [ -z "${rpa_pass}" ]; then
+  echo "rpa_creds: password file is empty" >&2; exit 1
+fi
+printf '%s:%s' "${rpauser}" "${rpa_pass}"
+SH
+)
+  docker exec "${CONTAINER}" sh -c "${script}"
 }
 
 echo
@@ -113,14 +157,39 @@ if [ -z "${HTTP_CODE}" ]; then
   echo "    FAIL: Manager did not respond on loopback"; exit 1
 fi
 
-echo "==> [2/4] Secret files are 0600 (not 0644)"
+echo
+echo "==> [2/4] Manager text interface authenticates over HTTPS (port ${HTTPS_PORT})"
+# The secure (HTTPS) connector is on ${HTTPS_PORT}. Read the RPA Manager
+# credentials from /opt/secrets/tomcat.conf (rpauser + rpapass) and confirm the
+# RemoteAddrValve allows loopback (401 = auth accepted, not 403 = blocked).
+CREDS="$(rpa_creds)"
+RPA_USER="${CREDS%%:*}"
+RPA_PASS="${CREDS#*:}"
+echo "    user=${RPA_USER} pass=<hidden>"
+for _ in $(seq 1 15); do
+  HTTPS_CODE="$(https_code "${RPA_USER}" "${RPA_PASS}" "https://127.0.0.1:${HTTPS_PORT}/manager/text/list")"
+  echo "    https://127.0.0.1:${HTTPS_PORT}/manager/text/list (loopback, auth) -> ${HTTPS_CODE}"
+  case "${HTTPS_CODE}" in
+    401|400|200) break ;;
+    403)         echo "    FAIL: HTTPS loopback access was blocked by the valve"; exit 1 ;;
+    *)           sleep 2 ;;
+  esac
+done
+if [ "${HTTPS_CODE}" = "403" ]; then
+  echo "    FAIL: HTTPS loopback access was blocked by the valve"; exit 1
+fi
+if [ -z "${HTTPS_CODE}" ]; then
+  echo "    FAIL: HTTPS Manager did not respond"; exit 1
+fi
+
+echo "==> [3/4] Secret files are 0600 (not 0644)"
 echo "    $(docker exec "${CONTAINER}" sh -c 'stat -c "%a %n" /opt/secrets/tomcat.conf /opt/secrets/rpauser.pass' 2>/dev/null || echo "missing")"
 if ! docker exec "${CONTAINER}" sh -c 'stat -c "%a" /opt/secrets/tomcat.conf /opt/secrets/rpauser.pass' 2>/dev/null | grep -q '^600$'; then
   echo "    FAIL: secret files are not 0600"
   exit 1
 fi
 
-echo "==> [3/4] RemoteAddrValve blocks cross-host access (default loopback-only)"
+echo "==> [4/4] RemoteAddrValve blocks cross-host access (default loopback-only)"
 HOST_IP="$(docker exec "${CONTAINER}" sh -c 'ip -4 addr show | grep inet | grep -v 127.0.0.1 | grep -oE "[0-9.]+" | head -1')"
 HTTP_CODE="$(http_code "http://${HOST_IP}:${HTTP_PORT}/manager/text/list")"
 echo "    http://${HOST_IP}:${HTTP_PORT}/manager/text/ (container IP) -> ${HTTP_CODE}"
@@ -129,7 +198,7 @@ if [ "${HTTP_CODE}" = "200" ]; then
   exit 1
 fi
 
-echo "==> [4/4] Cleaning up container and volumes"
+echo "==> [5/5] Cleaning up container and volumes"
 docker rm -f "${CONTAINER}"
 for v in ${TC_NAME}_tc_secrets ${TC_NAME}_tc_backup ${TC_NAME}_tc_inst_logs ${TC_NAME}_tc_inst_conf ${TC_NAME}_tc_inst_webapps; do
   docker volume rm "${v}" >/dev/null 2>&1 || true
