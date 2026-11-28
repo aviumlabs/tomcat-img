@@ -25,7 +25,12 @@ jobs:
           tags: aviumlabs/tomcat:${{ github.ref_name }}-alpine
 
       - name: Run static tests
-        run: docker run --rm aviumlabs/tomcat:${{ github.ref_name }}-alpine tests/run_tests.py
+        run: |
+          # The image's ENTRYPOINT is entrypoint.sh; override it with python so
+          # the unit tests run instead of launching Tomcat. --workdir points at
+          # the repo root so the tests resolve tests/run_tests.py. --env-file .env
+          # (committed) sets the entrypoint's env: TC_INSTANCE_NAME, ports, allow list.
+          docker run --rm --workdir "${{ github.workspace }}" --entrypoint python --env-file .env aviumlabs/tomcat:${{ github.ref_name }}-alpine tests/run_tests.py
 
   runtime:
     runs-on: ubuntu-latest
